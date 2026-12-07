@@ -78,6 +78,7 @@ test("budget documents validate amounts, ids, the target month and drop unknown 
   assert.equal(broken(d => { d.house.pots[0].counts = 1; }), null);
   // Documents saved before gradual spending existed get the defaults; given values are kept and checked.
   assert.equal(clean.costs[0].variable, false); assert.equal(clean.costs[0].spent, 0);
+  assert.equal(clean.costs[0].dueDay, null);
   const spending = fixture(); spending.costs[1].variable = true; spending.costs[1].spent = 120.5;
   assert.equal(normalizeBudget(spending).costs[1].spent, 120.5); assert.equal(normalizeBudget(spending).costs[1].variable, true);
   assert.equal(broken(d => { d.costs[1].spent = -1; }), null);
@@ -195,7 +196,9 @@ test("the month and house totals follow the document", async () => {
   const elements = new Map();
   const element = id => { if (!elements.has(id)) elements.set(id, { textContent: "", innerHTML: "", hidden: false, value: "", dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, removeAttribute() {}, addEventListener() {}, appendChild() {}, querySelectorAll: () => [], querySelector: () => null }); return elements.get(id); };
   const script = BUDGET_APP_HTML.match(/<script>([\s\S]*?)<\/script>/)[1].replace("/*__BUDGET_CONFIG__*/", "window.__BUDGET__=" + JSON.stringify({ preview: true, demo: fixture() }) + ";");
-  const context = vm.createContext({ window: { addEventListener() {}, location: { hash: "" } }, document: { getElementById: element, querySelectorAll: () => [], createElement: () => element("created") }, Intl, URL, Blob, setTimeout: () => 1, clearTimeout() {}, fetch: () => { throw Error("The preview must not fetch"); } });
+  // Keep the rendered house projection on the same reference date as the explicit summary assertions below.
+  const FixedDate = class extends Date { constructor(...args) { super(...(args.length ? args : ["2026-11-10T12:00:00Z"])); } static now() { return Date.parse("2026-11-10T12:00:00Z"); } };
+  const context = vm.createContext({ window: { addEventListener() {}, location: { hash: "" } }, document: { getElementById: element, querySelectorAll: () => [], createElement: () => element("created") }, Date: FixedDate, Intl, URL, Blob, setTimeout: () => 1, clearTimeout() {}, fetch: () => { throw Error("The preview must not fetch"); } });
   vm.runInContext(script, context);
   const run = code => vm.runInContext(code, context);
   const s = run('JSON.stringify(Budget.summary(Budget.doc(),"2026-11-10"))'), { month, house } = JSON.parse(s);
@@ -511,4 +514,102 @@ test("mortgage cash flow preserves the result for solo budgets, savings, shares 
     if (!l.together) assert.equal(f.contribution, 0);
     if (c.benefit < 0) { assert.equal(f.taxReceived, 0); assert.equal(f.taxPaid, -c.benefit); }
   }
+});
+
+test("debit days are optional, survive storage and reject invalid values without changing the saved budget", async () => {
+  const w = world({ BUDGET_PASSWORD: PASSWORD }), { normalizeBudget } = w.load("src/lib/budget.ts");
+  for (const dueDay of [undefined, null, 1, 15, 31]) {
+    const doc = fixture(); doc.costs[0].dueDay = dueDay;
+    assert.equal(normalizeBudget(doc).costs[0].dueDay, dueDay ?? null);
+  }
+  for (const dueDay of [0, -1, 32, 1.5, "25", "", true, NaN, Infinity]) {
+    const doc = fixture(); doc.costs[0].dueDay = dueDay;
+    assert.equal(normalizeBudget(doc), null);
+  }
+  const login = w.load("src/app/budget/login/route.ts"), data = w.load("src/app/budget/data/route.ts");
+  const signedIn = await login.POST(request("/budget/login", { method: "POST", origin: "https://site.test", form: { password: PASSWORD } }));
+  const cookie = signedIn.headers.get("set-cookie").split(";")[0];
+  const doc = fixture(); doc.costs[0].dueDay = 31;
+  assert.equal((await data.PUT(request("/budget/data", { method: "PUT", cookie, origin: "https://site.test", body: { doc } }))).status, 200);
+  assert.equal((await (await data.GET(request("/budget/data", { cookie }))).json()).data.costs[0].dueDay, 31);
+  doc.costs[0].dueDay = 32;
+  assert.equal((await data.PUT(request("/budget/data", { method: "PUT", cookie, origin: "https://site.test", body: { doc } }))).status, 400);
+  assert.equal(w.store.get("budget:tom").costs[0].dueDay, 31);
+  doc.costs[0].dueDay = null;
+  assert.equal((await data.PUT(request("/budget/data", { method: "PUT", cookie, origin: "https://site.test", body: { doc } }))).status, 200);
+  assert.equal((await (await data.GET(request("/budget/data", { cookie }))).json()).data.costs[0].dueDay, null);
+});
+
+test("recurring debit days clamp to each month's last day without changing the stored preference", () => {
+  const { context } = scenarioWorld(), B = context.B, cost = { dueDay: 31 };
+  assert.equal(B.dueDate(cost, "2026-12-07"), "2026-12-31");
+  assert.equal(B.dueDate(cost, "2027-01-01"), "2027-01-31");
+  assert.equal(B.dueDate(cost, "2027-02-01"), "2027-02-28");
+  assert.equal(B.dueDate(cost, "2028-02-01"), "2028-02-29");
+  assert.equal(B.dueDate(cost, "2028-03-01"), "2028-03-31");
+  assert.equal(B.dueDate(cost, "2028-04-01"), "2028-04-30");
+  assert.equal(cost.dueDay, 31);
+  assert.equal(B.dueDate({}, "2028-04-01"), null);
+  assert.equal(B.dueDate({ dueDay: null }, "2028-04-01"), null);
+  assert.equal(B.parseDueDay(""), null); assert.equal(B.parseDueDay("25"), 25); assert.equal(B.parseDueDay("01"), 1);
+  for (const text of ["0", "32", "2.5", "1e1", "abc", "-1"]) assert.equal(B.parseDueDay(text), undefined);
+});
+
+// A small event harness runs the real month page and its inline debit-day forms.
+function debitDayWorld() {
+  const { BUDGET_APP_HTML } = world().load("src/app/budget/budget-html.ts"), elements = new Map(), created = [];
+  let context;
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      id, textContent: "", innerHTML: "", hidden: false, value: "", dataset: {}, style: {}, validity: { badInput: false }, handlers: {},
+      classList: { add() {}, remove() {}, toggle() {} }, setAttribute(key, value) { this[key] = value; }, removeAttribute() {},
+      addEventListener(type, fn) { this.handlers[type] = fn; }, appendChild() {}, focus() { context.document.activeElement = this; },
+      querySelectorAll(selector) {
+        if (this.id !== "costsHost") return [];
+        const attrs = { "[data-due]": ["due", "due"], "[data-due-form]": ["due-form", "dueForm"], "[data-due-cancel]": ["due-cancel", "dueCancel"] };
+        if (!attrs[selector]) return [];
+        const [attr, key] = attrs[selector];
+        return [...this.innerHTML.matchAll(new RegExp('data-' + attr + '="([^"]+)"', "g"))].map(match => {
+          const node = element(attr + ":" + match[1]); node.dataset[key] = match[1]; return node;
+        });
+      },
+      querySelector(selector) {
+        if (this.dataset.dueForm && selector === "input") return element("due-day-" + this.dataset.dueForm);
+        if (this.dataset.dueForm && selector === ".due-error") return element("due-error-" + this.dataset.dueForm);
+        const match = selector.match(/^\[data-due="([^"]+)"\]$/);
+        return match ? element("due:" + match[1]) : null;
+      },
+    });
+    return elements.get(id);
+  };
+  const script = BUDGET_APP_HTML.match(/<script>([\s\S]*?)<\/script>/)[1].replace("/*__BUDGET_CONFIG__*/", "window.__BUDGET__=" + JSON.stringify({ preview: true, demo: fixture() }) + ";");
+  context = vm.createContext({ window: { addEventListener() {}, location: { hash: "" } }, document: { getElementById: element, querySelectorAll: () => [], createElement: () => { const node = element("created-" + created.length); created.push(node); return node; } }, Intl, setTimeout: () => 1, clearTimeout() {}, fetch: () => { throw Error("No network in the preview"); } });
+  vm.runInContext(script + "\nglobalThis.B=Budget;", context);
+  return { B: context.B, context, element, created, open: id => element("due:" + id).handlers.click(), submit: id => element("due-form:" + id).handlers.submit({ preventDefault() {} }) };
+}
+
+test("inline debit days save, clear and undo without marking a post paid; new-month reset retains them", () => {
+  const { B, context, element, created, open, submit } = debitDayWorld();
+  const before = JSON.stringify(B.summary(B.doc()).month), otherViews = JSON.stringify(B.doc().house);
+  open("phone");
+  assert.equal(B.doc().costs.find(c => c.id === "phone").paid, false);
+  assert.equal(context.document.activeElement.id, "due-day-phone");
+  const input = element("due-day-phone"); input.value = "32"; submit("phone");
+  assert.equal(input["aria-invalid"], "true"); assert.equal(B.doc().costs.find(c => c.id === "phone").dueDay, undefined);
+  input.value = "25"; submit("phone");
+  assert.equal(B.doc().costs.find(c => c.id === "phone").dueDay, 25);
+  assert.equal(B.doc().costs.find(c => c.id === "phone").paid, false);
+  assert.equal(context.document.activeElement.id, "due:phone");
+  assert.equal(JSON.stringify(B.summary(B.doc()).month), before);
+  assert.equal(JSON.stringify(B.doc().house), otherViews);
+  open("phone"); input.value = ""; submit("phone");
+  assert.equal(B.doc().costs.find(c => c.id === "phone").dueDay, null);
+  created.at(-1).handlers.click();
+  assert.equal(B.doc().costs.find(c => c.id === "phone").dueDay, 25);
+  open("phone"); input.value = "18"; element("due-cancel:phone").handlers.click();
+  assert.equal(B.doc().costs.find(c => c.id === "phone").dueDay, 25);
+  element("monthReset").handlers.click(); element("monthReset").handlers.click();
+  assert.equal(B.doc().costs.find(c => c.id === "phone").dueDay, 25);
+  assert.ok(B.doc().costs.every(c => !c.paid));
+  assert.equal(JSON.stringify(B.doc().house), otherViews);
 });

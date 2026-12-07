@@ -60,6 +60,22 @@ button.row:hover{background:rgba(255,255,255,.09)}button.row:active{transform:sc
 .row-name small{display:block;font-size:13px;font-weight:500;color:var(--mut)}
 .row-amount{font-family:var(--display);font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .row-amount small{display:block;font-family:var(--body);font-size:13px;font-weight:500;color:var(--mut)}
+.cost-head{position:relative}
+.row-name .due-slot{height:28px}
+.due-button{display:inline-flex;align-items:center;gap:4px;min-height:28px;max-width:100%;padding:2px 4px;border:1px solid var(--edge-soft);border-radius:999px;background:rgba(255,255,255,.04);font-size:12px;font-weight:600;line-height:1.4;color:var(--mut);text-align:left}
+.due-button .icon{width:13px;height:13px}
+.due-button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.due-button:hover,.due-button[aria-expanded=true]{background:rgba(185,168,255,.16);color:var(--ink)}
+.cost-head>.due-button{position:absolute;bottom:9px;left:56px;max-width:calc(100% - 166px)}
+.spend-due{margin-top:8px}
+.due-editor{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:end;gap:8px 12px;margin-top:8px;padding:12px;border-radius:var(--r-sm)}
+.due-editor label{display:grid;gap:4px}
+.due-editor .field{min-height:44px;padding:8px 10px}
+.due-actions{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.due-actions .ghost{min-height:44px;padding:0 12px;font-size:14px}
+.due-editor p{grid-column:1/-1;font-size:12px;color:var(--mut)}
+.due-editor .due-error{color:var(--rose);font-size:13px}
+.edit-fields .day-note{font-size:12px;font-weight:400;color:var(--mut)}
 .empty{font-size:15px;color:var(--mut);padding:8px 0}
 .row-name small.flow{color:var(--tide)}
 .edit-fields select.field{font-size:16px;font-weight:600}
@@ -174,7 +190,7 @@ function toast(message){$('toast').textContent=message;$('toast').classList.add(
 function toastAction(message,label,action){toast(message);const button=document.createElement('button');button.type='button';button.className='planner-undo';button.textContent=label;button.addEventListener('click',()=>{button.disabled=true;action();});$('toast').appendChild(button);clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('on'),8000);}
 
 const Budget = (() => {
-  let doc=null,view='maand',saving=false,dirty=false,failed=false,saveTimer=null,resetArmed=false,settingTotal=null;
+  let doc=null,view='maand',saving=false,dirty=false,failed=false,saveTimer=null,resetArmed=false,settingTotal=null,editingDue=null;
   const editing={costs:false,income:false,items:false,pots:false,extras:false};
   const round=n=>Math.round(n*100)/100;
   const sum=(rows,pick)=>round(rows.reduce((total,row)=>total+pick(row),0));
@@ -191,6 +207,14 @@ const Budget = (() => {
   const moneyText=n=>String(n).replace('.',',');
   function monthsUntil(target,date){const y=Number(date.slice(0,4)),m=Number(date.slice(5,7));return Math.max(0,(Number(target.slice(0,4))-y)*12+Number(target.slice(5,7))-m);}
   const monthName=value=>new Date(value.slice(0,7)+'-15T12:00:00Z').toLocaleDateString('nl-NL',{month:'long',year:'numeric',timeZone:'UTC'});
+  const parseDueDay=text=>{const s=String(text).trim();if(s==='')return null;const n=Number(s);return /^\d{1,2}$/.test(s)&&n>=1&&n<=31?n:undefined;};
+  // Store the chosen day, and only clamp its display in months with fewer days.
+  function dueDate(cost,date=today()){
+    if(!Number.isInteger(cost.dueDay)||cost.dueDay<1||cost.dueDay>31)return null;
+    const month=date.slice(0,7),y=Number(month.slice(0,4)),m=Number(month.slice(5,7)),last=new Date(Date.UTC(y,m,0)).getUTCDate();
+    return month+'-'+String(Math.min(cost.dueDay,last)).padStart(2,'0');
+  }
+  function dueLabel(cost){const date=dueDate(cost);return date?new Date(date+'T12:00:00Z').toLocaleDateString('nl-NL',{day:'numeric',month:'short',timeZone:'UTC'}):'Datum';}
 
   // A fixed cost is paid or not. A variable cost (groceries) fills up through the month:
   // what is spent counts as paid, and what is left of its budget is still needed.
@@ -240,11 +264,13 @@ const Budget = (() => {
       const id='e-'+host.id+'-'+row.id+'-'+col.key;
       if(col.type==='select')return '<label for="'+id+'">'+col.label+'<select class="field" id="'+id+'" data-row="'+row.id+'" data-key="'+col.key+'">'+col.options(row).map(o=>'<option value="'+escapeHtml(o.value)+'" '+(row[col.key]===o.value?'selected':'')+'>'+escapeHtml(o.label)+'</option>').join('')+'</select></label>';
       if(col.type==='check')return '<label class="check" for="'+id+'"><input type="checkbox" id="'+id+'" data-row="'+row.id+'" data-key="'+col.key+'" '+(row[col.key]?'checked':'')+'>'+col.label+'</label>';
+      if(col.type==='day')return '<label for="'+id+'">'+col.label+'<input class="field" id="'+id+'" data-row="'+row.id+'" data-key="'+col.key+'" data-type="day" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Onbekend" value="'+escapeHtml(row[col.key]??'')+'"><small class="day-note">Elke maand, dag 1–31. Leeg = onbekend.</small></label>';
       return '<label for="'+id+'" class="'+(col.type==='text'||col.type==='url'?'wide':'')+'">'+col.label+'<input class="field" id="'+id+'" data-row="'+row.id+'" data-key="'+col.key+'" data-type="'+col.type+'" type="text" '+(col.type==='money'?'inputmode="decimal"':col.type==='url'?'inputmode="url" maxlength="500" placeholder="https://"':'maxlength="80"')+' autocomplete="off" value="'+escapeHtml(col.type==='money'?moneyText(row[col.key]??0):row[col.key]??'')+'"></label>';
     }).join('')+'</div><button type="button" class="edit-remove" data-remove="'+row.id+'" aria-label="'+escapeHtml((row.name||'Regel '+(index+1))+' verwijderen')+'">'+icon('trash')+'</button></div>').join('')+'<button type="button" class="ghost edit-add">'+icon('plus')+escapeHtml(addLabel)+'</button>';
     host.querySelectorAll('input,select').forEach(input=>input.addEventListener(input.type==='checkbox'||input.tagName==='SELECT'?'change':'input',()=>{
       const row=rows.find(r=>r.id===input.dataset.row);if(!row)return;
       if(input.type==='checkbox')row[input.dataset.key]=input.checked;
+      else if(input.dataset.type==='day'){const value=input.validity?.badInput?undefined:parseDueDay(input.value);input.setAttribute('aria-invalid',String(value===undefined));if(value===undefined)return;row[input.dataset.key]=value;}
       else if(input.dataset.type==='money'){const value=parseMoney(input.value);input.setAttribute('aria-invalid',String(value===undefined));if(value===undefined)return;row[input.dataset.key]=value;}
       else if(input.dataset.type==='url'){const value=input.value.trim(),ok=value===''||isLink(value);input.setAttribute('aria-invalid',String(!ok));if(!ok)return;row[input.dataset.key]=value;}
       else row[input.dataset.key]=input.value;
@@ -287,9 +313,12 @@ const Budget = (() => {
   }
   function toggleEdit(key,button,label){editing[key]=!editing[key];button.textContent=editing[key]?'Klaar':label;render();}
 
+  function dueControl(c){return '<button type="button" class="due-button" data-due="'+c.id+'" aria-expanded="'+(editingDue===c.id)+'"'+(editingDue===c.id?' aria-controls="due-form-'+c.id+'"':'')+' aria-label="'+escapeHtml('Verwachte afschrijfdag voor '+(c.name||'deze post')+' aanpassen. '+(dueDate(c)?'Verwacht rond '+dueLabel(c):'Nog niet ingevuld'))+'">'+icon('calendar')+'<span>'+dueLabel(c)+'</span></button>';}
+  function dueEditor(c){return editingDue===c.id?'<form class="due-editor pane" id="due-form-'+c.id+'" data-due-form="'+c.id+'" novalidate><label for="due-day-'+c.id+'">Dag van de maand<input class="field" id="due-day-'+c.id+'" type="number" min="1" max="31" step="1" inputmode="numeric" placeholder="Leeg" value="'+escapeHtml(c.dueDay??'')+'" aria-describedby="due-note-'+c.id+'"></label><div class="due-actions"><button type="submit" class="ghost">Opslaan</button><button type="button" class="text-button" data-due-cancel="'+c.id+'">Annuleren</button></div><p id="due-note-'+c.id+'">Elke maand opnieuw. Leeg = onbekend. Dag 29–31 valt in kortere maanden op de laatste dag.</p><p class="due-error" role="alert" hidden>Vul een hele dag van 1 t/m 31 in, of laat het veld leeg.</p></form>':'';}
+
   // A variable cost shows what went out, what is left and a field to add an expense.
   function variableRow(c){const spent=spentOf(c),left=round(c.amount-spent),setting=settingTotal===c.id,share=c.amount?Math.min(100,spent/c.amount*100):spent?100:0;
-    return '<div class="spend pane'+(left<0?' over':'')+'"><div class="spend-top"><span class="row-name">'+escapeHtml(c.name||'Naamloos')+'<small>'+euro(spent)+' van '+euro(c.amount)+' uitgegeven</small></span><span class="row-amount">'+euro(Math.abs(left))+'<small>'+(left<0?'over budget':'nog over')+'</small></span></div><div class="bar" role="img" aria-label="'+escapeHtml(euro(spent)+' van '+euro(c.amount)+' uitgegeven')+'"><i class="bar-now" style="width:'+share+'%"></i></div><form class="spend-form" data-spend="'+c.id+'" novalidate><label for="spend-'+c.id+'">'+(setting?'Totaal uitgegeven':'Uitgave toevoegen')+'<input class="field" id="spend-'+c.id+'" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" value="'+(setting?moneyText(spent):'')+'"></label><button type="submit" class="primary">'+(setting?'Opslaan':'Toevoegen')+'</button></form><button type="button" class="text-button" data-set-total="'+c.id+'">'+(setting?'Annuleren':'Totaal aanpassen')+'</button></div>';}
+    return '<div class="spend pane'+(left<0?' over':'')+'"><div class="spend-top"><span class="row-name">'+escapeHtml(c.name||'Naamloos')+'<small>'+euro(spent)+' van '+euro(c.amount)+' uitgegeven</small></span><span class="row-amount">'+euro(Math.abs(left))+'<small>'+(left<0?'over budget':'nog over')+'</small></span></div><div class="spend-due">'+dueControl(c)+'</div>'+dueEditor(c)+'<div class="bar" role="img" aria-label="'+escapeHtml(euro(spent)+' van '+euro(c.amount)+' uitgegeven')+'"><i class="bar-now" style="width:'+share+'%"></i></div><form class="spend-form" data-spend="'+c.id+'" novalidate><label for="spend-'+c.id+'">'+(setting?'Totaal uitgegeven':'Uitgave toevoegen')+'<input class="field" id="spend-'+c.id+'" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" value="'+(setting?moneyText(spent):'')+'"></label><button type="submit" class="primary">'+(setting?'Opslaan':'Toevoegen')+'</button></form><button type="button" class="text-button" data-set-total="'+c.id+'">'+(setting?'Annuleren':'Totaal aanpassen')+'</button></div>';}
   // A house item shows what is still to pay; a deposit shows as a thin bar and the paid amount.
   // Only a plain https address becomes a link; the document itself lives elsewhere.
   const isLink=value=>typeof value==='string'&&value.length<=500&&/^https:\/\/[^\s<>"'\x60]+$/.test(value);
@@ -298,11 +327,11 @@ const Budget = (() => {
   // An expected one-off amount: tick it when all of it is in; a part that already arrived shows as a thin bar.
   function extraRow(e){const got=e.received?e.amount:Math.min(e.got||0,e.amount),left=Math.max(0,round(e.amount-got)),share=e.amount?got/e.amount*100:0;
     return '<button type="button" class="row" role="checkbox" aria-checked="'+e.received+'" data-extra="'+e.id+'"><span class="tick">'+icon('check')+'</span><span class="row-name">'+escapeHtml(e.name||'Naamloos')+(!e.received&&got?'<small>'+euro(got)+' van '+euro(e.amount)+' ontvangen</small><span class="mini-bar" aria-hidden="true"><i style="width:'+share+'%"></i></span>':'')+'</span><span class="row-amount">'+euro(e.received?e.amount:left)+'<small>'+(e.received?'Binnen':got?'nog te ontvangen':'Verwacht')+'</small></span></button>';}
-  function costRow(c){return '<button type="button" class="row" role="checkbox" aria-checked="'+c.paid+'" data-cost="'+c.id+'"><span class="tick">'+icon('check')+'</span><span class="row-name">'+escapeHtml(c.name||'Naamloos')+(c.saving?'<small>Sparen</small>':'')+'</span><span class="row-amount">'+euro(c.amount)+'<small>'+(c.paid?'Betaald':'Nog te betalen')+'</small></span></button>';}
+  function costRow(c){return '<div class="month-cost"><div class="cost-head"><button type="button" class="row" role="checkbox" aria-checked="'+c.paid+'" data-cost="'+c.id+'"><span class="tick">'+icon('check')+'</span><span class="row-name">'+escapeHtml(c.name||'Naamloos')+(c.saving?'<small>Sparen</small>':'')+'<small class="due-slot" aria-hidden="true"></small></span><span class="row-amount">'+euro(c.amount)+'<small>'+(c.paid?'Betaald':'Nog te betalen')+'</small></span></button>'+dueControl(c)+'</div>'+dueEditor(c)+'</div>';}
   function renderMonth(s){
     $('monthTitle').textContent=monthName(today()).replace(/^./,c=>c.toUpperCase());
     const host=$('costsHost');
-    if(editing.costs)editor(host,doc.costs,[{key:'name',label:'Naam',type:'text'},{key:'amount',label:'Bedrag per maand',type:'money'},{key:'variable',label:'Geef ik geleidelijk uit',type:'check'},{key:'saving',label:'Dit is sparen',type:'check'}],'Post toevoegen',()=>({id:newId(),name:'',amount:0,paid:false,saving:false,variable:false,spent:0}));
+    if(editing.costs)editor(host,doc.costs,[{key:'name',label:'Naam',type:'text'},{key:'amount',label:'Bedrag per maand',type:'money'},{key:'dueDay',label:'Afschrijfdag (optioneel)',type:'day'},{key:'variable',label:'Geef ik geleidelijk uit',type:'check'},{key:'saving',label:'Dit is sparen',type:'check'}],'Post toevoegen',()=>({id:newId(),name:'',amount:0,paid:false,saving:false,variable:false,spent:0,dueDay:null}));
     else{const variable=doc.costs.filter(c=>c.variable),fixedCosts=doc.costs.filter(c=>!c.variable),open=fixedCosts.filter(c=>!c.paid),paid=fixedCosts.filter(c=>c.paid);
       host.innerHTML=doc.costs.length?(variable.length?'<p class="group-label">Loopt door de maand</p><div class="rows">'+variable.map(variableRow).join('')+'</div>':'')+(open.length?'<p class="group-label">Nog te betalen · '+open.length+'</p><div class="rows">'+open.map(costRow).join('')+'</div>':fixedCosts.length?'<p class="empty">Alle vaste posten zijn betaald.</p>':'')+(paid.length?'<p class="group-label">Betaald · '+paid.length+'</p><div class="rows">'+paid.map(costRow).join('')+'</div>':''):'<p class="empty">Nog geen posten. Kies Aanpassen om ze toe te voegen.</p>';
       host.querySelectorAll('[data-cost]').forEach(button=>button.addEventListener('click',()=>{const c=doc.costs.find(x=>x.id===button.dataset.cost);c.paid=!c.paid;commit();}));
@@ -315,10 +344,26 @@ const Budget = (() => {
         toastAction(setting?'Uitgegeven bedrag aangepast':euro(value)+' toegevoegd','Ongedaan maken',()=>{c.spent=before;commit();});
       }));
       host.querySelectorAll('[data-set-total]').forEach(button=>button.addEventListener('click',()=>{settingTotal=settingTotal===button.dataset.setTotal?null:button.dataset.setTotal;render();if(settingTotal)$('spend-'+settingTotal)?.focus();}));}
+    host.querySelectorAll('[data-due]').forEach(button=>button.addEventListener('click',()=>{
+      const id=button.dataset.due;editingDue=editingDue===id?null:id;renderMonth();
+      if(editingDue)$('due-day-'+id)?.focus();else focusDue(id);
+    }));
+    host.querySelectorAll('[data-due-cancel]').forEach(button=>button.addEventListener('click',()=>{
+      const id=button.dataset.dueCancel;editingDue=null;renderMonth();focusDue(id);
+    }));
+    host.querySelectorAll('[data-due-form]').forEach(form=>form.addEventListener('submit',event=>{
+      event.preventDefault();const c=doc.costs.find(x=>x.id===form.dataset.dueForm);if(!c)return;
+      const input=form.querySelector('input'),value=input.validity?.badInput?undefined:parseDueDay(input.value);
+      input.setAttribute('aria-invalid',String(value===undefined));
+      if(value===undefined){form.querySelector('.due-error').hidden=false;input.focus();return;}
+      const before=c.dueDay??null;c.dueDay=value;editingDue=null;commit();focusDue(c.id);
+      if(before!==value)toastAction(value===null?'Afschrijfdag gewist':'Afschrijfdag opgeslagen','Ongedaan maken',()=>{c.dueDay=before;commit();});
+    }));
     const income=$('incomeHost');
     if(editing.income)editor(income,doc.income,[{key:'name',label:'Naam',type:'text'},{key:'amount',label:'Bedrag per maand',type:'money'}],'Inkomen toevoegen',()=>({id:newId(),name:'',amount:0}));else income.innerHTML='';
     $('monthReset').hidden=editing.costs;
   }
+  function focusDue(id){$('costsHost').querySelector('[data-due="'+id+'"]')?.focus({preventScroll:true});}
   function renderHouse(){
     const months=summary(doc).house.months;
     $('hTarget').value=doc.house.target;
@@ -369,7 +414,7 @@ const Budget = (() => {
   function resetMonth(){
     const button=$('monthReset');
     if(!resetArmed){resetArmed=true;button.textContent='Tik nogmaals om alles uit te vinken';setTimeout(()=>{resetArmed=false;button.textContent='Nieuwe maand';},5000);return;}
-    resetArmed=false;button.textContent='Nieuwe maand';const before=doc.costs.map(c=>({id:c.id,paid:c.paid,spent:spentOf(c)}));
+    resetArmed=false;editingDue=null;button.textContent='Nieuwe maand';const before=doc.costs.map(c=>({id:c.id,paid:c.paid,spent:spentOf(c)}));
     for(const c of doc.costs){c.paid=false;c.spent=0;}commit();
     toastAction('Nieuwe maand gestart','Ongedaan maken',()=>{for(const old of before){const c=doc.costs.find(x=>x.id===old.id);if(c){c.paid=old.paid;c.spent=old.spent;}}commit();});
   }
@@ -428,7 +473,7 @@ const Budget = (() => {
     window.addEventListener('beforeunload',event=>{if(dirty||saving)event.preventDefault();});
     readView();render();load();
   }
-  return {initialize,summary,parseMoney,monthsUntil,importText,doc:()=>doc,setDoc:value=>{doc=value;},
+  return {initialize,summary,parseMoney,parseDueDay,dueDate,monthsUntil,importText,doc:()=>doc,setDoc:value=>{doc=value;},
     // What the scenario view borrows, so both views calculate and save in the same way.
     tools:{round,sum,euro,percent,parseMoney,moneyText,projectPots,today,monthName,newId,commit,editor,summary}};
 })();

@@ -16,11 +16,11 @@ const DEMO = {
   version: 1, updatedAt: 1,
   income: [{ id: "salary", name: "Netto salaris", amount: 3000 }],
   costs: [
-    { id: "rent", name: "Huur", amount: 900, paid: true, saving: false },
+    { id: "rent", name: "Huur", amount: 900, paid: true, saving: false, dueDay: 1 },
     { id: "food", name: "Boodschappen", amount: 400, paid: false, saving: false, variable: true, spent: 150 },
-    { id: "house", name: "Spaarrekening huis", amount: 500, paid: true, saving: true },
-    { id: "health", name: "Zorgverzekering", amount: 150, paid: true, saving: false },
-    { id: "internet", name: "Internet", amount: 49.95, paid: false, saving: false },
+    { id: "house", name: "Spaarrekening huis", amount: 500, paid: true, saving: true, dueDay: 25 },
+    { id: "health", name: "Zorgverzekering", amount: 150, paid: true, saving: false, dueDay: 27 },
+    { id: "internet", name: "Internet", amount: 49.95, paid: false, saving: false, dueDay: 19 },
     { id: "phone", name: "Telefoon", amount: 20, paid: false, saving: false },
   ],
   house: {

@@ -3,7 +3,7 @@
 
 export type BudgetLine = { id: string; name: string; amount: number };
 // A variable cost is spent bit by bit through the month (groceries); `spent` is what has gone out so far.
-export type BudgetCost = BudgetLine & { paid: boolean; saving: boolean; variable: boolean; spent: number };
+export type BudgetCost = BudgetLine & { paid: boolean; saving: boolean; variable: boolean; spent: number; dueDay: number | null };
 // A house item can be partly paid already (a deposit); `paid` is what has gone out for it so far.
 export type HouseItem = BudgetLine & { paid: number; link: string };
 // An expected one-off amount can arrive in parts (an allowance settled per invoice); `got` is what has arrived so far.
@@ -203,7 +203,9 @@ export function normalizeBudget(value: unknown): BudgetDoc | null {
     // `variable` and `spent` were added later; documents saved before that simply lack them.
     amount(row.amount) && typeof row.paid === "boolean" && typeof row.saving === "boolean"
       && (row.variable === undefined || typeof row.variable === "boolean") && (row.spent === undefined || amount(row.spent))
-      ? { ...base, amount: row.amount, paid: row.paid, saving: row.saving, variable: row.variable === true, spent: (row.spent as number | undefined) ?? 0 }
+      // A recurring debit day is optional. Old documents and unknown dates stay unset.
+      && (row.dueDay === undefined || row.dueDay === null || (typeof row.dueDay === "number" && Number.isInteger(row.dueDay) && row.dueDay >= 1 && row.dueDay <= 31))
+      ? { ...base, amount: row.amount, paid: row.paid, saving: row.saving, variable: row.variable === true, spent: (row.spent as number | undefined) ?? 0, dueDay: (row.dueDay as number | null | undefined) ?? null }
       : null);
   if (!income || !costs || !isRecord(value.house) || !validTargetMonth(value.house.target)) return null;
   // `paid` and `link` were added later; items saved before that have nothing paid and no document.
