@@ -39,10 +39,14 @@ function browserClient(cacheStore = new Map(), options = {}) {
   };
   const elements = new Map();
   const element = (id) => {
-    if (!elements.has(id)) elements.set(id, {
+    if (elements.has(id)) return elements.get(id);
+    const listeners = new Map();
+    elements.set(id, {
       textContent: "", innerHTML: "", hidden: false, value: "", dataset: {}, style: {},
       classList: { add() {}, remove() {}, toggle() {} },
-      setAttribute() {}, removeAttribute() {}, addEventListener() {}, appendChild() {}, focus() {}, contains() { return false; },
+      setAttribute() {}, removeAttribute() {}, appendChild() {}, focus() {}, contains() { return false; },
+      addEventListener(type, handler) { listeners.set(type, handler); },
+      dispatch(type, target) { listeners.get(type)({ target }); },
       querySelectorAll() { return []; }, querySelector() { return null; },
     });
     return elements.get(id);
@@ -309,6 +313,51 @@ test("the order can be changed during a workout; supersets move as one block and
   const html = client.run(`App.open(${json(w.id)}); activeView="workout"; App.render(); document.getElementById("plannerEditor").innerHTML`);
   assert.match(html, /Superset · doe deze om en om/); assert.match(html, /Superset opheffen/); assert.match(html, /Superset met volgende/);
   assert.ok(library.normalizeDoc(client.get(w.id)));
+});
+
+test("the workout exercise picker combines muscle filters with name search", () => {
+  const client = browserClient();
+  const workout = client.run(`App.add("tpl:full-body-a", ${json(client.today)}, false)`);
+  client.run(`App.open(${json(workout.id)})`);
+  const click = (id, selector, target) => client.element(id).dispatch("click", {
+    closest: (candidate) => candidate === selector ? target : null,
+  });
+  const openSwap = () => click("plannerEditor", "[data-swap]", { dataset: { swap: workout.exercises[0].id } });
+  const sheet = client.element("sheetBody"), items = client.element("pickList");
+  const exerciseIds = () => Array.from(items.innerHTML.matchAll(/data-pick="([^"]+)"/g), ([, id]) => id);
+  const button = (muscle, pressed = "false") => ({
+    dataset: { pickMuscle: muscle }, pressed,
+    setAttribute(name, value) { assert.equal(name, "aria-pressed"); this.pressed = value; },
+  });
+  let selected = button("all", "true");
+  client.element("pickFilters").querySelector = () => selected;
+  const select = (muscle) => {
+    const next = button(muscle);
+    click("sheetBody", "[data-pick-muscle]", next);
+    assert.equal(selected.pressed, "false");
+    assert.equal(next.pressed, "true");
+    selected = next;
+  };
+  const search = (value) => sheet.dispatch("input", { id: "pickSearch", value });
+
+  openSwap();
+  assert.deepEqual(Array.from(sheet.innerHTML.matchAll(/data-pick-muscle="([^"]+)"/g), ([, id]) => id), ["all", ...library.MUSCLES.map(([id]) => id)]);
+  assert.match(sheet.innerHTML, /data-pick-muscle="all" aria-pressed="true"/);
+  assert.equal(exerciseIds().length, library.SEED_EXERCISES.length);
+  select("schouders");
+  assert.deepEqual(exerciseIds().sort(), ["lateral-raise", "shoulder-press"]);
+  search(" PRESS ");
+  assert.deepEqual(exerciseIds(), ["shoulder-press"]);
+  select("rug");
+  assert.match(items.innerHTML, /Geen oefening gevonden/);
+  select("all");
+  assert.ok(exerciseIds().includes("leg-press"));
+  assert.ok(exerciseIds().includes("shoulder-press"));
+  assert.ok(!exerciseIds().includes("seated-row"));
+  click("sheetBody", "[data-pick]", { dataset: { pick: "shoulder-press" } });
+  assert.equal(client.get(workout.id).exercises[0].exerciseId, "shoulder-press");
+  openSwap();
+  assert.equal(exerciseIds().length, library.SEED_EXERCISES.length);
 });
 
 test("swapping, removing and finishing protect what was already confirmed", () => {

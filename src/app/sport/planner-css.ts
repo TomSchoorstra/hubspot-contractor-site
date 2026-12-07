@@ -246,7 +246,16 @@ body.is-sorting{cursor:grabbing;-webkit-user-select:none;user-select:none}
 .sheet-form label{display:grid;gap:6px}
 .sheet-form .text-button{justify-content:center}
 body.sheet-open{overflow:hidden}
+.pick-filters{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 6px}
+.pick-filters button{min-height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:999px;background:rgba(var(--w),.06);color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap}
+.pick-filters button[aria-pressed=true]{border-color:var(--iris);background:var(--iris-fill);color:#16103a}
+.pick-filters button:focus-visible{outline-offset:1px}
 .pick-list{margin-bottom:6px}
+@media(min-height:480px){
+ .sheet-panel:has(.pick-results){height:min(660px,88dvh);display:flex;flex-direction:column}
+ #sheetBody:has(.pick-results){display:flex;flex-direction:column;flex:1;min-height:0}
+ .pick-results{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+}
 
 /* 5 km */
 .run-summary{display:grid;gap:18px;padding:22px 20px;border-radius:var(--r-lg);margin-bottom:16px}

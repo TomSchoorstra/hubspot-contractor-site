@@ -358,10 +358,20 @@ export const PLANNER_SCRIPT = String.raw`const App = (() => {
     openSheet(x?'Oefening bewerken':'Nieuwe oefening','<form id="exForm" class="sheet-form" novalidate><label for="exName">Naam<input class="field" id="exName" type="text" maxlength="60" autocomplete="off" value="'+escapeHtml(x?.name||'')+'"></label><label for="exMuscle">Spiergroep<select class="field" id="exMuscle">'+option(MUSCLES,x?.muscle||'borst')+'</select></label><label for="exLoad">Gewicht noteren als<select class="field" id="exLoad">'+option(LOADS,x?.load||'total')+'</select></label>'+(x?'<p class="panel-sub">Je geschiedenis blijft bij deze oefening, ook als je de naam verandert. Eerdere sets houden de notatie waarmee je ze hebt ingevuld.</p>':'<p class="panel-sub">Train je dezelfde oefening op twee verschillende machines, maak er dan twee oefeningen van. Zo blijft je vorige keer vergelijkbaar.</p>')+'<p class="planner-notice" id="exError" role="status"></p><button type="submit" class="primary">Opslaan</button>'+(x?'<button type="button" class="text-button" id="exArchive">'+(x.archived?'Terugzetten in je library':'Archiveren')+'</button>':'')+'</form>');
     $('exName').focus?.();
   }
-  function renderPick(){const list=exercises().filter(x=>matches(x,sheetCtx.q));
-    $('pickList').innerHTML=exerciseGroups(list,x=>'<button type="button" class="lib-row" data-pick="'+x.id+'"><span><b>'+escapeHtml(x.name)+'</b><small>'+escapeHtml(loadText(x.load))+'</small></span>'+icon('plus')+'</button>')||'<p class="planner-today-empty">Geen oefening gevonden</p>';}
-  function pickExercise(title,done){sheetCtx={kind:'pick',done,q:'',title};
-    openSheet(title,'<input class="field" id="pickSearch" type="search" placeholder="Zoek een oefening" autocomplete="off" aria-label="Zoek een oefening"><div id="pickList" class="lib-list pick-list"></div><button type="button" class="planner-add-exercise" id="pickNew">'+icon('plus')+'Nieuwe oefening</button>');renderPick();}
+  function renderPick(){
+    const {muscle,q}=sheetCtx;
+    const list=exercises().filter(x=>(muscle==='all'||x.muscle===muscle)&&matches(x,q));
+    $('pickList').innerHTML=exerciseGroups(list,x=>'<button type="button" class="lib-row" data-pick="'+x.id+'"><span><b>'+escapeHtml(x.name)+'</b><small>'+escapeHtml(loadText(x.load))+'</small></span>'+icon('plus')+'</button>')||'<p class="planner-today-empty">Geen oefening gevonden</p>';
+    $('pickResults').scrollTop=0;
+  }
+  function pickExercise(title,done){
+    sheetCtx={kind:'pick',done,q:'',muscle:'all'};
+    const filters=[['all','Alles'],...MUSCLES].map(([id,name])=>'<button type="button" data-pick-muscle="'+id+'" aria-pressed="'+(id==='all')+'" aria-controls="pickList">'+escapeHtml(name)+'</button>').join('');
+    openSheet(title,'<input class="field" id="pickSearch" type="search" placeholder="Zoek een oefening" autocomplete="off" aria-label="Zoek een oefening">'
+      +'<div class="pick-filters" id="pickFilters" role="group" aria-label="Filter op spiergroep">'+filters+'</div>'
+      +'<div class="pick-results" id="pickResults"><div id="pickList" class="lib-list pick-list"></div><button type="button" class="planner-add-exercise" id="pickNew">'+icon('plus')+'Nieuwe oefening</button></div>');
+    renderPick();
+  }
 
   // ---- 5 km ----
   function runState(w,next){return w?.logged?{label:'Gelogd',css:'logged',mark:'check'}:w?(w.date<localToday()?{label:'Nog niet gelogd',css:'late',mark:'clock'}:{label:dayShort(w.date),css:'scheduled',mark:'clock'}):next?{label:'Volgende',css:'next',mark:'arrowRight'}:null;}
@@ -456,7 +466,14 @@ export const PLANNER_SCRIPT = String.raw`const App = (() => {
     on('sheetClose','click',closeSheet);on('sheet','click',event=>{if(event.target.id==='sheet')closeSheet();});
     on('sheetBody','input',event=>{if(event.target.id==='pickSearch'&&sheetCtx?.kind==='pick'){sheetCtx.q=event.target.value;renderPick();}});
     on('sheetBody','click',event=>{let b;const ctx=sheetCtx;if(!ctx)return;
-      if((b=hit(event,'[data-pick]'))){const x=exercise(b.dataset.pick);closeSheet();ctx.done(x);}
+      if(ctx.kind==='pick'&&(b=hit(event,'[data-pick-muscle]'))){
+        if(ctx.muscle===b.dataset.pickMuscle)return;
+        $('pickFilters').querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');
+        b.setAttribute('aria-pressed','true');
+        ctx.muscle=b.dataset.pickMuscle;
+        renderPick();
+      }
+      else if((b=hit(event,'[data-pick]'))){const x=exercise(b.dataset.pick);closeSheet();ctx.done(x);}
       else if(hit(event,'#pickNew'))exerciseForm(null,ctx);
       else if(hit(event,'#exArchive')){const saved=saveExercise(ctx.x,{name:ctx.x.name,muscle:ctx.x.muscle,load:ctx.x.load,archived:!ctx.x.archived});if(typeof saved==='string'){$('exError').textContent=saved;return;}closeSheet();refresh();toast(saved.archived?'Oefening gearchiveerd':'Oefening teruggezet');}
     });
