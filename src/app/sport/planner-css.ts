@@ -122,6 +122,11 @@ export const PLANNER_CSS = String.raw`
 
 .planner-editing .app{max-width:860px;padding-top:16px;padding-bottom:calc(40px + env(safe-area-inset-bottom))}
 
+@media(width < 560px){
+ .planner-editor-head,.planner-date-label{grid-template-columns:minmax(0,1fr)}
+ /* Stretch the native date input to fit the grid, including its padding and border. */
+ .planner-date-label input[type=date]{-webkit-appearance:none;appearance:none;width:auto;justify-self:stretch}
+}
 @media(min-width:560px){
  .planner-event{justify-content:flex-start;padding:4px 8px;font-size:13px}
  .planner-event .icon{display:block;margin-left:auto}
